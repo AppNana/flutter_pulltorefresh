@@ -612,32 +612,42 @@ class RefreshController {
       Curve curve: Curves.linear}) {
     assert(position != null, 'Try not to call requestRefresh() before build,please call after the ui was rendered');
     if (isRefresh) return Future.value();
-    StatefulElement? indicatorElement = _findIndicator(position!.context.storageContext, RefreshIndicator);
+    final refresherState = _refresherState;
+    if (refresherState == null || !refresherState.mounted) return null;
 
-    if (indicatorElement == null || _refresherState == null) return null;
-    (indicatorElement.state as RefreshIndicatorState).floating = true;
+    final indicatorElement = _findIndicator(position!.context.storageContext, RefreshIndicator);
+    if (indicatorElement == null) return null;
+    final indicatorState = indicatorElement.state as RefreshIndicatorState;
+    indicatorState.floating = true;
 
-    if (needMove && _refresherState!.mounted) _refresherState!.setCanDrag(false);
     if (needMove) {
-      return Future.value().then((_) {
-        if (!needCallback) {
-           if (_refresherState != null && _refresherState!.mounted) {
-             headerMode!.setValueWithNoNotify(RefreshStatus.refreshing);
-            if (indicatorElement.state.mounted) (indicatorElement.state as RefreshIndicatorState).setState(() {});
-           }
+      refresherState.setCanDrag(false);
+      // A pending refresh belongs to the widget that started it.
+      bool isAttached() => refresherState.mounted && identical(_refresherState, refresherState);
+
+      return Future<void>.value().then((_) async {
+        if (!isAttached()) return;
+        if (!needCallback && indicatorState.mounted) {
+          headerMode!.setValueWithNoNotify(RefreshStatus.refreshing);
+          indicatorState.setState(() {});
         }
 
-        return Future.delayed(const Duration(milliseconds: 20)).then((_) async {
-          // - 0.0001 is for NestedScrollView.
-          await position?.animateTo(position!.minScrollExtent - 0.0001, duration: duration, curve: curve).then((_) {
-            if (_refresherState != null && _refresherState!.mounted) {
-              _refresherState!.setCanDrag(true);
-              if (needCallback) {
-                headerMode!.value = RefreshStatus.refreshing;
-              }
-            }
-          });
-        });
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (!isAttached()) return;
+        if (!indicatorState.mounted) {
+          refresherState.setCanDrag(true);
+          return;
+        }
+
+        // - 0.0001 is for NestedScrollView.
+        final scrollPosition = position!;
+        await scrollPosition.animateTo(scrollPosition.minScrollExtent - 0.0001, duration: duration, curve: curve);
+
+        if (!isAttached()) return;
+        refresherState.setCanDrag(true);
+        if (needCallback && indicatorState.mounted) {
+          headerMode!.value = RefreshStatus.refreshing;
+        }
       });
     } else {
       Future.value().then((_) {
